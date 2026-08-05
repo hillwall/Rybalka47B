@@ -14,7 +14,7 @@ var APP_CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycbzOX5Bb4h-t0QvUoRJf5_XseVPonJnEkcu6x2cuuoWJRXWPnvz3Dd9H1yuJ-iNl8p4MtA/exec',
 
   // Назва будинку у шапці
-  HOUSE_NAME: 'ОСББ',
+  HOUSE_NAME: 'ОСББ Рибалка 47Б',
 
   // Мова за замовчуванням: 'uk' або 'ru'
   DEFAULT_LANG: 'uk',
