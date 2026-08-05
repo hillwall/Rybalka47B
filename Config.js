@@ -11,7 +11,7 @@ var APP_CONFIG = {
   // Адреса веб-додатка Apps Script.
   // Береться в таблиці: меню «ОСББ» → «Показати адресу API».
   // Виглядає так: https://script.google.com/macros/s/AKfy..../exec
-  API_URL: 'https://script.google.com/macros/s/AKfycbzOX5Bb4h-t0QvUoRJf5_XseVPonJnEkcu6x2cuuoWJRXWPnvz3Dd9H1yuJ-iNl8p4MtA/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbwMTWeoUIN5dzQcQynTV-1UfW_4RJc47bcypOBJU8lG/dev',
 
   // Назва будинку у шапці
   HOUSE_NAME: 'ОСББ Рибалка 47Б',
