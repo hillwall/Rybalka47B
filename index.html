@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ОСББ — облік внесків</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="config.js"></script>
+<script src="i18n.js"></script>
+<style>
+  :root{
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --fg: var(--tg-theme-text-color, #1c1c1e);
+    --muted: var(--tg-theme-hint-color, #8e8e93);
+    --card: var(--tg-theme-secondary-bg-color, #f2f2f7);
+    --accent: var(--tg-theme-button-color, #2f6fed);
+    --accent-fg: var(--tg-theme-button-text-color, #ffffff);
+    --border: rgba(128,128,128,.22);
+    --red:#e0392b; --green:#1f9d55; --amber:#c47f00;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;padding:0;background:var(--bg);color:var(--fg);
+    font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .wrap{max-width:640px;margin:0 auto;padding:12px 12px 40px}
+  h1{font-size:19px;margin:0 0 2px}
+  h2{font-size:16px;margin:18px 0 8px}
+  .muted{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .row+.row{margin-top:8px}
+  .big{font-size:28px;font-weight:700;line-height:1.15}
+  .red{color:var(--red)} .green{color:var(--green)} .amber{color:var(--amber)}
+
+  .tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 12px;padding-bottom:2px;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;padding:8px 13px;border-radius:20px;background:var(--card);
+       font-size:13px;cursor:pointer;white-space:nowrap;border:1px solid transparent}
+  .tab.on{background:var(--accent);color:var(--accent-fg);font-weight:600}
+
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+  input,select,textarea{
+    width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);
+    background:var(--bg);color:var(--fg);font-size:16px;font-family:inherit;
+  }
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  button{
+    width:100%;padding:12px;border:0;border-radius:10px;background:var(--accent);
+    color:var(--accent-fg);font-size:15px;font-weight:600;cursor:pointer;margin-top:12px;
+  }
+  button:disabled{opacity:.5}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--border)}
+  button.danger{background:var(--red);color:#fff}
+  button.sm{width:auto;padding:7px 12px;font-size:13px;margin:0}
+  .btnrow{display:flex;gap:8px;margin-top:10px}
+
+  .list{margin-top:6px}
+  .item{background:var(--card);border-radius:12px;padding:11px 13px;margin-bottom:8px}
+  .item .t{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+  .item .s{font-size:12px;color:var(--muted);margin-top:3px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(128,128,128,.18);white-space:nowrap}
+  .pill.p{color:var(--amber)} .pill.c{color:var(--green)} .pill.r{color:var(--red)}
+  .nowrap{white-space:nowrap}
+  .hidden{display:none!important}
+  .toast{
+    position:fixed;left:50%;bottom:22px;transform:translateX(-50%);
+    background:#000;color:#fff;padding:11px 18px;border-radius:22px;font-size:14px;
+    max-width:90%;text-align:center;z-index:99;opacity:0;transition:opacity .2s;pointer-events:none
+  }
+  .toast.show{opacity:.92}
+  .center{text-align:center;padding:40px 16px;color:var(--muted)}
+  .lang{display:flex;gap:8px}
+  .lang button{margin:0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:7px 6px;border-bottom:1px solid var(--border);text-align:left}
+  th{font-size:12px;color:var(--muted);font-weight:500}
+  .mono{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="center" id="boot">Завантаження…</div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+   ОСББ Mini App
+   ============================================================ */
+var tg = window.Telegram ? window.Telegram.WebApp : null;
+var STATE = {
+  lang: (APP_CONFIG.DEFAULT_LANG === 'ru' ? 'ru' : 'uk'),
+  me: null, data: null, admin: null,
+  view: 'home', adminTab: 'aOverview', busy: false
+};
+
+function T(k){ var p = I18N[STATE.lang] || I18N.uk; return p[k] !== undefined ? p[k] : (I18N.uk[k] || k); }
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s === null || s === undefined ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function money(n){
+  var v = Math.round((Number(n)||0)*100)/100;
+  var sign = v<0?'-':''; var a = Math.abs(v).toFixed(2).split('.');
+  return sign + a[0].replace(/\B(?=(\d{3})+(?!\d))/g,' ') + ',' + a[1];
+}
+function cur(){ return APP_CONFIG.CURRENCY || 'грн'; }
+function todayISO(){
+  var d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+var toastTimer;
+function toast(msg){
+  var el = $('toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2600);
+}
+function haptic(type){ try{ tg.HapticFeedback.notificationOccurred(type); }catch(e){} }
+
+/* ---------- API ---------- */
+function api(action, payload){
+  var body = payload || {};
+  body.action = action;
+  body.initData = tg ? tg.initData : '';
+  return fetch(APP_CONFIG.API_URL, {
+    method: 'POST',
+    // text/plain — щоб браузер не робив preflight-запит (Apps Script його не підтримує)
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(body),
+    redirect: 'follow'
+  })
+  .then(function(r){ return r.text(); })
+  .then(function(txt){
+    var j;
+    try { j = JSON.parse(txt); }
+    catch(e){ throw new Error('Сервер повернув несподівану відповідь. Перевірте адресу API у config.js.'); }
+    if (!j.ok) throw new Error(j.error || 'Помилка сервера');
+    return j;
+  });
+}
+
+/* ---------- Старт ---------- */
+function boot(){
+  if (tg) { tg.ready(); tg.expand(); try{ tg.setHeaderColor('secondary_bg_color'); }catch(e){} }
+
+  if (!tg || !tg.initData) {
+    $('app').innerHTML = '<div class="center"><h1>ОСББ</h1><p>' + esc(T('openInTelegram')) + '</p></div>';
+    return;
+  }
+  if (String(APP_CONFIG.API_URL).indexOf('script.google.com') === -1) {
+    $('app').innerHTML = '<div class="center"><b>Не налаштовано</b><p class="muted">У файлі <code>config.js</code> вкажіть адресу Apps Script (API_URL).</p></div>';
+    return;
+  }
+
+  api('me').then(function(r){
+    STATE.me = r;
+    STATE.lang = (r.lang === 'ru') ? 'ru' : 'uk';
+    document.documentElement.lang = STATE.lang;
+    if (!r.registered) return renderRegister();
+    return loadDashboard();
+  }).catch(fatal);
+}
+
+function fatal(err){
+  $('app').innerHTML =
+    '<div class="center"><h1>' + esc(T('errTitle')) + '</h1>' +
+    '<p class="muted">' + esc(err.message) + '</p>' +
+    '<button onclick="location.reload()">' + esc(T('retry')) + '</button></div>';
+}
+
+/* ---------- Реєстрація ---------- */
+function renderRegister(){
+  var n = (STATE.me && STATE.me.apartmentsCount) || 64;
+  var opts = '';
+  for (var i=1;i<=n;i++) opts += '<option value="'+i+'">'+i+'</option>';
+
+  $('app').innerHTML =
+    '<h1>' + esc(T('regTitle')) + '</h1>' +
+    '<p class="muted">' + esc(T('regHint')) + '</p>' +
+    '<div class="card">' +
+      '<label>' + esc(T('pib')) + '</label>' +
+      '<input id="r_pib" placeholder="' + esc(T('pibPh')) + '" autocomplete="name">' +
+      '<label>' + esc(T('aptNo')) + '</label>' +
+      '<select id="r_apt">' + opts + '</select>' +
+      '<label>' + esc(T('password')) + '</label>' +
+      '<input id="r_pw" placeholder="' + esc(T('passwordPh')) + '" autocomplete="off">' +
+      '<p class="muted" style="margin-top:8px">' + esc(T('passwordHintNew')) + '<br>' + esc(T('passwordHintExisting')) + '</p>' +
+      '<button id="r_go">' + esc(T('register')) + '</button>' +
+    '</div>' +
+    langSwitcherHTML();
+
+  $('r_go').onclick = function(){
+    var pib = $('r_pib').value.trim();
+    var apt = $('r_apt').value;
+    var pw  = $('r_pw').value.trim();
+    if (pib.length < 3) return toast(T('pib'));
+    if (pw === '')      return toast(T('password'));
+    lockBtn('r_go', true);
+    api('register', { pib: pib, apt: apt, password: pw, lang: STATE.lang })
+      .then(function(){ haptic('success'); toast(T('regDone')); return loadDashboard(); })
+      .catch(function(e){ haptic('error'); alert(e.message); lockBtn('r_go', false); });
+  };
+}
+
+function lockBtn(id, on){ var b = $(id); if (b){ b.disabled = !!on; if(on) b.textContent = T('loading'); } }
+
+/* ---------- Кабінет мешканця ---------- */
+function loadDashboard(){
+  return api('dashboard').then(function(d){
+    STATE.data = d;
+    STATE.lang = (d.user.lang === 'ru') ? 'ru' : 'uk';
+    document.documentElement.lang = STATE.lang;
+    render();
+  });
+}
+
+function render(){
+  if (STATE.view === 'admin') return renderAdmin();
+  var d = STATE.data;
+  if (!d) return;
+
+  var tabs = ['tabHome','tabPayments','tabExpenses','tabSettings'];
+  var html =
+    '<div class="row"><div>' +
+      '<h1>' + esc(APP_CONFIG.HOUSE_NAME) + '</h1>' +
+      '<div class="muted">' + esc(T('apartment')) + ' №' + esc(d.user.apt) + ' · ' + esc(d.user.pib) + '</div>' +
+    '</div></div>' +
+    '<div class="tabs">' + tabs.map(function(k){
+      return '<div class="tab' + (STATE.view===k?' on':'') + '" data-v="'+k+'">' + esc(T(k)) + '</div>';
+    }).join('') + '</div>';
+
+  if (STATE.view === 'tabPayments')      html += viewMyPayments(d);
+  else if (STATE.view === 'tabExpenses') html += viewExpenses(d);
+  else if (STATE.view === 'tabSettings') html += viewSettings(d);
+  else                                   html += viewHome(d);
+
+  $('app').innerHTML = html;
+  bindTabs();
+  bindHome();
+}
+
+function bindTabs(){
+  Array.prototype.forEach.call(document.querySelectorAll('.tab[data-v]'), function(el){
+    el.onclick = function(){ STATE.view = el.getAttribute('data-v'); render(); };
+  });
+}
+
+function viewHome(d){
+  var debt = Number(d.debt) || 0;
+  var debtBlock = debt > 0
+    ? '<div class="big red">' + money(debt) + ' ' + esc(cur()) + '</div>'
+    : (debt < 0
+        ? '<div class="big green">' + esc(T('overpay')) + ': ' + money(-debt) + ' ' + esc(cur()) + '</div>'
+        : '<div class="big green">' + esc(T('noDebt')) + '</div>');
+
+  var h =
+    '<div class="card">' +
+      '<div class="muted">' + esc(T('myDebt')) + '</div>' + debtBlock +
+      (Number(d.pending) > 0
+        ? '<div class="row" style="margin-top:10px"><span class="muted">' + esc(T('pendingSum')) + '</span><b class="amber">' + money(d.pending) + ' ' + esc(cur()) + '</b></div>'
+        : '') +
+      '<div class="row" style="margin-top:10px"><span class="muted">' + esc(T('tariffNow')) + '</span><b>' + money(d.tariff) + ' ' + esc(cur()) + '</b></div>' +
+    '</div>' +
+
+    '<div class="card">' +
+      '<div class="row"><span class="muted">' + esc(T('houseCash')) + '</span><b class="nowrap">' + money(d.cash) + ' ' + esc(cur()) + '</b></div>' +
+      '<div class="row"><span class="muted">' + esc(T('totalDebt')) + '</span><b class="nowrap">' + money(d.totalDebt) + ' ' + esc(cur()) + '</b></div>' +
+    '</div>';
+
+  if (d.requisites) {
+    h += '<div class="card"><div class="muted">' + esc(T('requisites')) + '</div><div style="margin-top:5px;white-space:pre-wrap">' + esc(d.requisites) + '</div></div>';
+  }
+
+  h +=
+    '<div class="card">' +
+      '<h2 style="margin-top:0">' + esc(T('payTitle')) + '</h2>' +
+      '<label>' + esc(T('paySum')) + ' (' + esc(cur()) + ')</label>' +
+      '<input id="p_sum" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0,00">' +
+      (debt > 0 ? '<button class="ghost" id="p_all">' + esc(T('payAll')) + ' (' + money(debt) + ')</button>' : '') +
+      '<button id="p_go">' + esc(T('payBtn')) + '</button>' +
+      '<p class="muted" style="margin-top:10px">' + esc(T('payHint')) + '</p>' +
+    '</div>';
+
+  if (d.payments && d.payments.length) {
+    h += '<h2>' + esc(T('tabPayments')) + '</h2><div class="list">' +
+         d.payments.slice(0,5).map(paymentItem).join('') + '</div>';
+  }
+  return h;
+}
+
+function bindHome(){
+  var go = $('p_go');
+  if (go) go.onclick = function(){
+    var v = parseFloat(String($('p_sum').value).replace(',', '.'));
+    if (!(v > 0)) return toast(T('paySum'));
+    go.disabled = true;
+    api('pay', { amount: v })
+      .then(function(){ haptic('success'); toast(T('paySent')); return loadDashboard(); })
+      .catch(function(e){ haptic('error'); alert(e.message); go.disabled = false; });
+  };
+  var all = $('p_all');
+  if (all) all.onclick = function(){ $('p_sum').value = (Number(STATE.data.debt)||0).toFixed(2); };
+}
+
+function paymentItem(p){
+  var cls = p.status === 'confirmed' ? 'c' : (p.status === 'rejected' ? 'r' : 'p');
+  var lbl = p.status === 'confirmed' ? T('stConfirmed') : (p.status === 'rejected' ? T('stRejected') : T('stPending'));
+  return '<div class="item"><div class="t">' +
+    '<b class="mono">' + money(p.amount) + ' ' + esc(cur()) + '</b>' +
+    '<span class="pill ' + cls + '">' + esc(lbl) + '</span></div>' +
+    '<div class="s">' + esc(p.date) + (p.comment ? ' · ' + esc(p.comment) : '') + '</div></div>';
+}
+
+function viewMyPayments(d){
+  if (!d.payments || !d.payments.length) return '<div class="center">' + esc(T('noPayments')) + '</div>';
+  return '<div class="list">' + d.payments.map(paymentItem).join('') + '</div>';
+}
+
+function viewExpenses(d){
+  if (!d.expenses || !d.expenses.length) return '<div class="center">' + esc(T('noExpenses')) + '</div>';
+  var total = d.expenses.reduce(function(s,e){ return s + (Number(e.amount)||0); }, 0);
+  return '<div class="card"><div class="row"><span class="muted">' + esc(T('spentTotal')) + '</span><b>' + money(total) + ' ' + esc(cur()) + '</b></div></div>' +
+    '<div class="list">' + d.expenses.map(function(e){
+      return '<div class="item"><div class="t"><span>' + esc(e.title) + '</span>' +
+        '<b class="mono nowrap">' + money(e.amount) + ' ' + esc(cur()) + '</b></div>' +
+        '<div class="s">' + esc(e.date) + '</div></div>';
+    }).join('') + '</div>';
+}
+
+function langSwitcherHTML(){
+  return '<div class="card"><div class="muted" style="margin-bottom:8px">' + esc(T('language')) + '</div>' +
+    '<div class="lang">' +
+      '<button class="' + (STATE.lang==='uk'?'':'ghost') + '" onclick="setLang(\'uk\')">' + esc(T('ukr')) + '</button>' +
+      '<button class="' + (STATE.lang==='ru'?'':'ghost') + '" onclick="setLang(\'ru\')">' + esc(T('rus')) + '</button>' +
+    '</div></div>';
+}
+
+function setLang(l){
+  STATE.lang = l;
+  document.documentElement.lang = l;
+  if (STATE.me && STATE.me.registered) {
+    api('setLang', { lang: l }).then(function(){
+      if (STATE.data) STATE.data.user.lang = l;
+      toast(T('saved'));
+      if (STATE.view === 'admin') renderAdmin(); else render();
+    }).catch(function(e){ alert(e.message); });
+  } else {
+    renderRegister();
+  }
+}
+
+function viewSettings(d){
+  var h = langSwitcherHTML();
+  if (d.isAdmin) {
+    h += '<div class="card"><button onclick="openAdmin()">' + esc(T('adminPanel')) + '</button></div>';
+  } else {
+    h += '<div class="card">' +
+      '<div class="muted" style="margin-bottom:8px">' + esc(T('adminEnter')) + '</div>' +
+      '<input id="ad_pw" type="password" placeholder="' + esc(T('adminPassword')) + '" autocomplete="off">' +
+      '<button id="ad_go">' + esc(T('enter')) + '</button>' +
+      '</div>';
+    setTimeout(function(){
+      var b = $('ad_go');
+      if (b) b.onclick = function(){
+        var pw = $('ad_pw').value;
+        if (!String(pw).trim()) return;
+        b.disabled = true;
+        api('adminLogin', { password: pw })
+          .then(function(){ haptic('success'); return loadDashboard(); })
+          .then(function(){ openAdmin(); })
+          .catch(function(e){ haptic('error'); alert(e.message); b.disabled = false; });
+      };
+    }, 0);
+  }
+  return h;
+}
+
+/* ============================================================
+   АДМІНПАНЕЛЬ
+   ============================================================ */
+function openAdmin(){
+  STATE.view = 'admin';
+  $('app').innerHTML = '<div class="center">' + esc(T('loading')) + '</div>';
+  api('adminData').then(function(a){ STATE.admin = a; renderAdmin(); })
+    .catch(function(e){ alert(e.message); STATE.view = 'tabSettings'; render(); });
+}
+
+function reloadAdmin(){
+  return api('adminData').then(function(a){ STATE.admin = a; renderAdmin(); });
+}
+
+function renderAdmin(){
+  var a = STATE.admin;
+  if (!a) return openAdmin();
+  var tabs = ['aOverview','aConfirm','aDebtors','aExpenses','aPayments','aTariffs','aPasswords'];
+
+  var pendCount = (a.pendingPayments || []).length;
+  var html =
+    '<div class="row"><div><h1>' + esc(T('adminPanel')) + '</h1>' +
+    '<div class="muted">' + esc(APP_CONFIG.HOUSE_NAME) + '</div></div>' +
+    '<button class="ghost sm" onclick="backToCabinet()">' + esc(T('backToCabinet')) + '</button></div>' +
+    '<div class="tabs">' + tabs.map(function(k){
+      var label = T(k) + (k === 'aConfirm' && pendCount ? ' (' + pendCount + ')' : '');
+      return '<div class="tab' + (STATE.adminTab===k?' on':'') + '" data-a="'+k+'">' + esc(label) + '</div>';
+    }).join('') + '</div>';
+
+  var v = STATE.adminTab;
+  if (v==='aConfirm')        html += admConfirm(a);
+  else if (v==='aDebtors')   html += admDebtors(a);
+  else if (v==='aExpenses')  html += admExpenses(a);
+  else if (v==='aPayments')  html += admPayments(a);
+  else if (v==='aTariffs')   html += admTariffs(a);
+  else if (v==='aPasswords') html += admPasswords(a);
+  else                       html += admOverview(a);
+
+  $('app').innerHTML = html;
+  Array.prototype.forEach.call(document.querySelectorAll('.tab[data-a]'), function(el){
+    el.onclick = function(){ STATE.adminTab = el.getAttribute('data-a'); renderAdmin(); };
+  });
+  bindAdmin();
+}
+
+function backToCabinet(){ STATE.view = 'tabHome'; loadDashboard(); }
+
+function admOverview(a){
+  return '<div class="card">' +
+      '<div class="muted">' + esc(T('cashNow')) + '</div>' +
+      '<div class="big">' + money(a.cash) + ' ' + esc(cur()) + '</div>' +
+      '<div class="row" style="margin-top:12px"><span class="muted">' + esc(T('receivedTotal')) + '</span><b class="green nowrap">+' + money(a.paidTotal) + '</b></div>' +
+      '<div class="row"><span class="muted">' + esc(T('spentTotal')) + '</span><b class="red nowrap">−' + money(a.expenseTotal) + '</b></div>' +
+      '<div class="row"><span class="muted">' + esc(T('totalDebt')) + '</span><b class="nowrap">' + money(a.totalDebt) + '</b></div>' +
+      '<div class="row"><span class="muted">' + esc(T('tariffNow')) + '</span><b class="nowrap">' + money(a.tariff) + '</b></div>' +
+    '</div>' +
+
+    '<div class="card">' +
+      '<label>' + esc(T('startCash')) + '</label>' +
+      '<input id="sc_v" type="number" step="0.01" value="' + esc(a.startCash) + '">' +
+      '<button class="ghost" id="sc_go">' + esc(T('save')) + '</button>' +
+    '</div>' +
+
+    '<div class="card">' +
+      '<label>' + esc(T('broadcast')) + '</label>' +
+      '<textarea id="bc_t" rows="3" placeholder="…"></textarea>' +
+      '<button class="ghost" id="bc_go">' + esc(T('send')) + '</button>' +
+    '</div>' + langSwitcherHTML();
+}
+
+function admConfirm(a){
+  var list = a.pendingPayments || [];
+  if (!list.length) return '<div class="center">' + esc(T('nothingToConfirm')) + '</div>';
+  return '<div class="list">' + list.map(function(p){
+    return '<div class="item">' +
+      '<div class="t"><b>№' + esc(p.apt) + '</b><b class="mono">' + money(p.amount) + ' ' + esc(cur()) + '</b></div>' +
+      '<div class="s">' + esc(p.date) + (p.comment ? ' · ' + esc(p.comment) : '') + '</div>' +
+      '<div class="btnrow">' +
+        '<button class="sm" style="flex:1" onclick="pStatus(\'' + esc(p.id) + '\',1)">' + esc(T('confirm')) + '</button>' +
+        '<button class="sm ghost" style="flex:1" onclick="pStatus(\'' + esc(p.id) + '\',0)">' + esc(T('reject')) + '</button>' +
+      '</div></div>';
+  }).join('') + '</div>';
+}
+
+function pStatus(id, ok){
+  api(ok ? 'confirmPayment' : 'rejectPayment', { id: id })
+    .then(function(){ haptic('success'); toast(T('saved')); return reloadAdmin(); })
+    .catch(function(e){ haptic('error'); alert(e.message); });
+}
+
+function admDebtors(a){
+  var list = a.debtors || [];
+  if (!list.length) return '<div class="center">' + esc(T('noDebtors')) + '</div>';
+  return '<div class="card"><div class="row"><span class="muted">' + esc(T('totalDebt')) + '</span><b>' + money(a.totalDebt) + ' ' + esc(cur()) + '</b></div></div>' +
+    '<table><tr><th>' + esc(T('apartment')) + '</th><th>' + esc(T('pib')) + '</th><th style="text-align:right">' + esc(T('amount')) + '</th></tr>' +
+    list.map(function(r){
+      return '<tr><td><b>№' + esc(r.apt) + '</b></td><td>' + esc(r.pib || '—') + '</td>' +
+             '<td style="text-align:right" class="mono red nowrap">' + money(r.debt) + '</td></tr>';
+    }).join('') + '</table>';
+}
+
+function admExpenses(a){
+  var h = '<div class="card">' +
+      '<h2 style="margin-top:0">' + esc(T('addExpense')) + '</h2>' +
+      '<label>' + esc(T('date')) + '</label><input id="e_d" type="date" value="' + todayISO() + '">' +
+      '<label>' + esc(T('amount')) + ' (' + esc(cur()) + ')</label><input id="e_a" type="number" step="0.01" min="0.01" placeholder="0,00">' +
+      '<label>' + esc(T('purpose')) + '</label><input id="e_t" placeholder="' + esc(T('purposePh')) + '">' +
+      '<button id="e_go">' + esc(T('add')) + '</button></div>';
+
+  var list = a.expenses || [];
+  if (!list.length) return h + '<div class="center">' + esc(T('noExpenses')) + '</div>';
+  h += '<div class="list">' + list.map(function(e){
+    return '<div class="item"><div class="t"><span>' + esc(e.title) + '</span>' +
+      '<b class="mono nowrap">' + money(e.amount) + '</b></div>' +
+      '<div class="row"><span class="s">' + esc(e.date) + '</span>' +
+      '<button class="sm ghost" onclick="delExpense(\'' + esc(e.id) + '\')">' + esc(T('del')) + '</button></div></div>';
+  }).join('') + '</div>';
+  return h;
+}
+
+function delExpense(id){
+  if (!confirm(T('confirmDelete'))) return;
+  api('deleteExpense', { id: id }).then(reloadAdmin).catch(function(e){ alert(e.message); });
+}
+
+function admPayments(a){
+  var opts = (a.apartments || []).map(function(r){
+    return '<option value="' + esc(r.apt) + '">№' + esc(r.apt) + (r.pib ? ' — ' + esc(r.pib) : '') + '</option>';
+  }).join('');
+
+  var h = '<div class="card">' +
+      '<h2 style="margin-top:0">' + esc(T('addPayment')) + '</h2>' +
+      '<label>' + esc(T('apartment')) + '</label><select id="ap_apt">' + opts + '</select>' +
+      '<label>' + esc(T('date')) + '</label><input id="ap_d" type="date" value="' + todayISO() + '">' +
+      '<label>' + esc(T('amount')) + ' (' + esc(cur()) + ')</label><input id="ap_a" type="number" step="0.01" min="0.01">' +
+      '<label>' + esc(T('comment')) + '</label><input id="ap_c" placeholder="—">' +
+      '<button id="ap_go">' + esc(T('add')) + '</button></div>';
+
+  var list = a.payments || [];
+  h += '<div class="list">' + list.map(function(p){
+    var cls = p.status === 'confirmed' ? 'c' : (p.status === 'rejected' ? 'r' : 'p');
+    var lbl = p.status === 'confirmed' ? T('stConfirmed') : (p.status === 'rejected' ? T('stRejected') : T('stPending'));
+    return '<div class="item">' +
+      '<div class="t"><b>№' + esc(p.apt) + '</b><b class="mono">' + money(p.amount) + '</b></div>' +
+      '<div class="row"><span class="s">' + esc(p.date) + ' · <span class="pill ' + cls + '">' + esc(lbl) + '</span></span>' +
+      '<span><button class="sm ghost" onclick="editPay(\'' + esc(p.id) + '\',' + Number(p.amount) + ')">' + esc(T('edit')) + '</button> ' +
+      '<button class="sm ghost" onclick="delPay(\'' + esc(p.id) + '\')">' + esc(T('del')) + '</button></span></div></div>';
+  }).join('') + '</div>';
+  return h;
+}
+
+function editPay(id, cur_){
+  var v = prompt(T('newAmount'), String(cur_));
+  if (v === null) return;
+  var n = parseFloat(String(v).replace(',', '.'));
+  if (!(n > 0)) return toast(T('amount'));
+  api('editPayment', { id: id, amount: n }).then(function(){ toast(T('saved')); return reloadAdmin(); })
+    .catch(function(e){ alert(e.message); });
+}
+function delPay(id){
+  if (!confirm(T('confirmDelete'))) return;
+  api('deletePayment', { id: id }).then(reloadAdmin).catch(function(e){ alert(e.message); });
+}
+
+function admTariffs(a){
+  var list = a.tariffs || [];
+  var activeFrom = '';
+  var todayS = todayISO();
+  list.forEach(function(t){ if (t.from <= todayS) activeFrom = t.from; });
+
+  var h = '<div class="card"><h2 style="margin-top:0">' + esc(T('tariffTitle')) + '</h2>' +
+    '<p class="muted">' + esc(T('tariffHint')) + '</p>' +
+    '<label>' + esc(T('validFrom')) + '</label><input id="t_d" type="date" value="' + todayS + '">' +
+    '<label>' + esc(T('monthlySum')) + ' (' + esc(cur()) + ')</label><input id="t_a" type="number" step="0.01" min="0" value="' + esc(a.tariff) + '">' +
+    '<button id="t_go">' + esc(T('addTariff')) + '</button></div>';
+
+  h += '<table><tr><th>' + esc(T('validFrom')) + '</th><th style="text-align:right">' + esc(T('monthlySum')) + '</th><th></th></tr>' +
+    list.map(function(t){
+      return '<tr><td>' + esc(t.from) + (t.from === activeFrom ? ' <span class="pill c">' + esc(T('activeNow')) + '</span>' : '') + '</td>' +
+        '<td style="text-align:right" class="mono">' + money(t.amount) + '</td>' +
+        '<td style="text-align:right"><button class="sm ghost" onclick="delTariff(\'' + esc(t.from) + '\')">×</button></td></tr>';
+    }).join('') + '</table>';
+  return h;
+}
+
+function delTariff(from){
+  if (!confirm(T('confirmDelete'))) return;
+  api('deleteTariff', { from: from }).then(reloadAdmin).catch(function(e){ alert(e.message); });
+}
+
+function admPasswords(a){
+  return '<div class="card"><h2 style="margin-top:0">' + esc(T('pwTitle')) + '</h2>' +
+    '<p class="muted">' + esc(T('pwHint')) + '</p></div>' +
+    '<table><tr><th>' + esc(T('apartment')) + '</th><th>' + esc(T('pib')) + '</th><th>' + esc(T('password')) + '</th><th></th></tr>' +
+    (a.apartments || []).map(function(r){
+      return '<tr><td><b>№' + esc(r.apt) + '</b></td>' +
+        '<td>' + (r.pib ? esc(r.pib) : '<span class="muted">' + esc(T('notRegisteredYet')) + '</span>') + '</td>' +
+        '<td class="mono">' + (r.password !== '' ? esc(r.password) : '—') + '</td>' +
+        '<td style="text-align:right"><button class="sm ghost" onclick="chPw(\'' + esc(r.apt) + '\')">✎</button></td></tr>';
+    }).join('') + '</table>';
+}
+
+function chPw(apt){
+  var v = prompt(T('newPassword') + ' — ' + T('apartment') + ' №' + apt, '');
+  if (v === null) return;
+  if (String(v).trim() === '') return toast(T('password'));
+  api('setPassword', { apt: apt, password: String(v).trim() })
+    .then(function(){ toast(T('saved')); return reloadAdmin(); })
+    .catch(function(e){ alert(e.message); });
+}
+
+function bindAdmin(){
+  var sc = $('sc_go');
+  if (sc) sc.onclick = function(){
+    api('setStartCash', { value: parseFloat(String($('sc_v').value).replace(',', '.')) || 0 })
+      .then(function(){ toast(T('saved')); return reloadAdmin(); }).catch(function(e){ alert(e.message); });
+  };
+
+  var bc = $('bc_go');
+  if (bc) bc.onclick = function(){
+    var txt = $('bc_t').value.trim();
+    if (!txt) return;
+    bc.disabled = true;
+    api('broadcast', { text: txt })
+      .then(function(r){ toast(T('sentTo') + ' ' + r.sent); $('bc_t').value = ''; bc.disabled = false; })
+      .catch(function(e){ alert(e.message); bc.disabled = false; });
+  };
+
+  var eg = $('e_go');
+  if (eg) eg.onclick = function(){
+    var amount = parseFloat(String($('e_a').value).replace(',', '.'));
+    var title = $('e_t').value.trim();
+    if (!(amount > 0)) return toast(T('amount'));
+    if (!title) return toast(T('purpose'));
+    eg.disabled = true;
+    api('addExpense', { date: $('e_d').value, amount: amount, title: title })
+      .then(function(){ haptic('success'); toast(T('saved')); return reloadAdmin(); })
+      .catch(function(e){ alert(e.message); eg.disabled = false; });
+  };
+
+  var ag = $('ap_go');
+  if (ag) ag.onclick = function(){
+    var amount = parseFloat(String($('ap_a').value).replace(',', '.'));
+    if (!(amount > 0)) return toast(T('amount'));
+    ag.disabled = true;
+    api('addPayment', { apt: $('ap_apt').value, date: $('ap_d').value, amount: amount, comment: $('ap_c').value })
+      .then(function(){ haptic('success'); toast(T('saved')); return reloadAdmin(); })
+      .catch(function(e){ alert(e.message); ag.disabled = false; });
+  };
+
+  var tg_ = $('t_go');
+  if (tg_) tg_.onclick = function(){
+    var amount = parseFloat(String($('t_a').value).replace(',', '.'));
+    if (!(amount >= 0)) return toast(T('amount'));
+    tg_.disabled = true;
+    api('addTariff', { from: $('t_d').value, amount: amount })
+      .then(function(){ haptic('success'); toast(T('saved')); return reloadAdmin(); })
+      .catch(function(e){ alert(e.message); tg_.disabled = false; });
+  };
+}
+
+boot();
+</script>
+</body>
+</html>
